@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>V27 ULTIMATE REPLAY</title>
+    <style>
+        :root { --bg: #000; --accent: #ff0000; --green: #30d158; --blue: #0a84ff; }
+        body { background: var(--bg); color: #fff; font-family: sans-serif; margin: 0; padding: 15px; user-select: none; }
+        .header { border-bottom: 2px solid var(--accent); text-align: center; padding-bottom: 10px; margin-bottom: 15px; }
+        .status { display: flex; justify-content: space-between; background: #111; padding: 10px; border-radius: 8px; font-size: 12px; margin-bottom: 15px; }
+        
+        /* ライブスキャン表示エリア */
+        .live-scanner { background: #1a1a1a; border: 1px solid var(--green); border-radius: 12px; padding: 15px; margin-bottom: 20px; text-align: center; }
+        .scan-val { font-family: monospace; font-size: 24px; color: var(--green); margin: 10px 0; }
+        .btn-replay { width: 100%; padding: 20px; border-radius: 12px; border: none; background: var(--green); color: #000; font-weight: bold; font-size: 18px; display: none; }
+
+        .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+        .m-btn { background: #222; border: 1px solid #444; color: #fff; padding: 12px; border-radius: 8px; text-align: center; font-size: 13px; }
+        .m-btn.active { border-color: var(--accent); background: #300; }
+        
+        .controls { margin-top: 20px; display: grid; gap: 12px; }
+        .btn { padding: 18px; border-radius: 12px; border: none; color: #fff; font-weight: bold; font-size: 16px; }
+        .btn-kick { background: linear-gradient(135deg, #ff453a, #ff9f0a); }
+        .log { margin-top: 20px; background: #000; color: #0f0; padding: 10px; height: 100px; overflow-y: auto; font-size: 11px; border: 1px solid #333; font-family: monospace; }
+    </style>
+</head>
+<body>
+    <div class="header">
+        <h2 style="margin:0;">V27 LIVE FUSION</h2>
+        <small style="color:var(--accent);">REAL-TIME IR REPLAY SYSTEM</small>
+    </div>
+
+    <div class="status">
+        <span id="st-bt">BLE: 未接続</span>
+        <span id="st-tg">対象: 未選択</span>
+    </div>
+
+    <div class="live-scanner">
+        <div style="font-size:12px; color:#aaa;">LATEST SCANNED CODE</div>
+        <div class="scan-val" id="scan-display">READY...</div>
+        <button id="replay-btn" class="btn-replay" onclick="sendReplay()">このコードを射出！</button>
+    </div>
+
+    <div class="grid" id="maker-list"></div>
+
+    <div class="controls">
+        <button class="btn btn-kick" ontouchstart="startKick(0)" ontouchend="stopKick()">強行突破連射 (KICK / DISC)</button>
+        <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">
+            <button class="btn" style="background:#333;" onclick="sendCmd(1)">電源/設定</button>
+            <button class="btn" style="background:var(--blue);" onclick="sendCmd(2)">VOL+ / HDMI</button>
+        </div>
+    </div>
+
+    <div class="log" id="log">Bluefy等のWeb Bluetooth対応ブラウザを使用して下さい。</div>
+
+    <script>
+        let bChar, kickInt, lastCode = null;
+        const S_UUID = "4fafc201-1fb5-459e-8fcc-c5c9c331914b";
+        const C_UUID = "beb5483e-36e1-4688-b7f5-ea07361b26a8";
+        const makers = ["SONYテレビ", "LGテレビ", "SONY消去", "LG消去", "HDMI直行", "工場モード", "プロジェクター", "サイネージ", "JAMスパム", "全停止"];
+        let selIdx = 0;
+
+        function init() {
+            const l = document.getElementById('maker-list');
+            makers.forEach((n, i) => {
+                const b = document.createElement('div');
+                b.className = 'm-btn'; b.innerText = n;
+                b.onclick = () => {
+                    document.querySelectorAll('.m-btn').forEach(x=>x.classList.remove('active'));
+                    b.classList.add('active'); selIdx = i;
+                    document.getElementById('st-tg').innerText = "対象: " + n;
+                };
+                b.id = 'm-'+i; l.appendChild(b);
+            });
+            document.getElementById('m-0').classList.add('active');
+        }
+
+        async function connect() {
+            try {
+                const dev = await navigator.bluetooth.requestDevice({
+                    filters: [{ namePrefix: "V27" }],
+                    optionalServices: [S_UUID]
+                });
+                const srv = await dev.gatt.connect();
+                const svc = await srv.getPrimaryService(S_UUID);
+                bChar = await svc.getCharacteristic(C_UUID);
+                
+                document.getElementById('st-bt').innerText = "BLE: 接続済み";
+                document.getElementById('st-bt').style.color = "#30d158";
+                
+                await bChar.startNotifications();
+                bChar.addEventListener('characteristicvaluechanged', (e) => {
+                    const msg = new TextDecoder().decode(e.target.value);
+                    if(msg.startsWith("SCAN:")){
+                        lastCode = msg.split(":")[1];
+                        document.getElementById('scan-display').innerText = "0x" + lastCode;
+                        document.getElementById('replay-btn').style.display = "block";
+                        log("スキャン成功: 0x" + lastCode);
+                    }
+                });
+                log("ONLINE. ライブスキャン待機中...");
+            } catch (e) { log("ERR: " + e); }
+        }
+
+        async function sendCmd(t, val = null) {
+            if(!bChar) { await connect(); return; }
+            // 99はリプレイ送信用の特殊IDとする
+            const data = new Uint8Array([val ? 99 : selIdx, t]);
+            await bChar.writeValue(data);
+        }
+
+        function sendReplay() {
+            if(!lastCode) return;
+            sendCmd(0, lastCode); // 特殊ID 99 で送信
+            log("コピー送信開始: " + lastCode);
+        }
+
+        function startKick(t) { kickInt = setInterval(() => sendCmd(t), 80); log("連射中..."); }
+        function stopKick() { clearInterval(kickInt); log("停止"); }
+        function log(m) { const l = document.getElementById('log'); l.innerHTML = "> "+m+"<br>"+l.innerHTML; }
+        
+        window.onload = init;
+    </script>
+</body>
+</html>
